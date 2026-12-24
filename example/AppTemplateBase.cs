@@ -32,6 +32,7 @@ public class AppTemplateBase : HttpOperation
       <a href=""brokenstreamer"">Stream Exception</a>
     <p>Internal Ops</p>
       <a href=""testtemplate"">GetTemplateFromResource()</a>
+      <a href=""restart"">Rebuild & Restart</a>
       <a href=""shutdown"">Shutdown</a>";
 
     Style = @"

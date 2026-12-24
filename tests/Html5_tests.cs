@@ -141,9 +141,6 @@ namespace jbSoft.Reusable.Tests
         // Br is a void element and take only two args.
         Assert.That(() => _html.Br("Content", "myId", "at=myName"),
                     Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Too many argument values for br element."));
-        // The nameId arg must be a string.
-        Assert.That(() => _html.Br(123, "at=myName"),
-                    Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Invalid value for br's nameId argument."));
         // The invalid attributes argurment value.
         Assert.That(() => _html.Br("myId", 123),
                     Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Invalid value for br's attributes argument."));
@@ -151,12 +148,6 @@ namespace jbSoft.Reusable.Tests
         // Span is a content element and take only three args.
         Assert.That(() => _html.Span(null, null, null, "test"),
                     Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Too many argument values for span element."));
-        // The invalid content argurment value.
-        Assert.That(() => _html.Span(123),
-                    Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Invalid value for span's content argument."));
-        // The invalid nameId argurment value.
-        Assert.That(() => _html.Span(null, 123),
-                    Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Invalid value for span's nameId argument."));
         // The invalid attributes argurment value.
         Assert.That(() => _html.Span(null, null, 123),
                     Throws.InstanceOf<Html5Exception>().With.Message.EqualTo("Invalid value for span's attributes argument."));
@@ -200,7 +191,7 @@ namespace jbSoft.Reusable.Tests
 
 
     [Test]
-    public void TryInvokeMember_VoidElementWithNameIdArgNonfluent_CorrectElementIsReturned()
+    public void TryInvokeMember_VoidElementWithStringNameIdArgNonfluent_CorrectElementIsReturned()
     {
       //Act
       var actual = _html.Area_("myArea");
@@ -213,6 +204,26 @@ namespace jbSoft.Reusable.Tests
         Assert.That(actual, Does.Contain("Id=\"myArea\""));
         // Assert content has appropriate Name attribute.
         Assert.That(actual, Does.Contain("Name=\"myArea\""));
+        // Assert content ends with appropriate ending.
+        Assert.That(actual, Does.EndWith(">\n"));
+      });
+    }
+
+
+    [Test]
+    public void TryInvokeMember_VoidElementWithNonStringNameIdArgNonfluent_CorrectElementIsReturned()
+    {
+      //Act
+      var actual = _html.Area_(123);
+
+      Assert.Multiple(() =>
+      {
+        // Assert content starts with the element name.
+        Assert.That(actual, Does.StartWith("<area "));
+        // Assert content has appropriate Id attribute.
+        Assert.That(actual, Does.Contain("Id=\"123\""));
+        // Assert content has appropriate Name attribute.
+        Assert.That(actual, Does.Contain("Name=\"123\""));
         // Assert content ends with appropriate ending.
         Assert.That(actual, Does.EndWith(">\n"));
       });
@@ -303,7 +314,7 @@ namespace jbSoft.Reusable.Tests
 
 
     [Test]
-    public void TryInvokeMember_ContentElementWithContentNameIdArgNonfluent_CorrectElementIsReturned()
+    public void TryInvokeMember_ContentElementWithStringContentNameIdArgNonfluent_CorrectElementIsReturned()
     {
       //Act
       var actual = _html.Span_("Content", "myId");
@@ -318,6 +329,26 @@ namespace jbSoft.Reusable.Tests
         Assert.That(actual, Does.Contain("Name=\"myId\""));
         // Assert content ends with appropriate ending.
         Assert.That(actual, Does.EndWith(">Content</span>\n"));
+      });
+    }
+
+
+    [Test]
+    public void TryInvokeMember_ContentElementWithNonStringContentNameIdArgNonfluent_CorrectElementIsReturned()
+    {
+      //Act
+      var actual = _html.Span_(123, 456);
+
+      Assert.Multiple(() =>
+      {
+        // Assert content starts with the element name.
+        Assert.That(actual, Does.StartWith("<span "));
+        // Assert content has appropriate Id attribute.
+        Assert.That(actual, Does.Contain("Id=\"456\""));
+        // Assert content has appropriate Name attribute.
+        Assert.That(actual, Does.Contain("Name=\"456\""));
+        // Assert content ends with appropriate ending.
+        Assert.That(actual, Does.EndWith(">123</span>\n"));
       });
     }
 

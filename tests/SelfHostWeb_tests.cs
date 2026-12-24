@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.ServerSentEvents;
 using System.Text;
 using NUnit.Framework;
@@ -88,6 +89,25 @@ namespace jbSoft.Reusable.Tests
       return Task.FromResult(true);
     }
   }
+
+
+[HttpUri("/clockstreamer")]
+public class ClockStreamer : HttpOperation, IHttpStream
+{
+  public override async Task<bool> Process()
+  {
+    var response = Context.Response;
+
+    while (true)
+    {
+      byte[] buffer = Encoding.UTF8.GetBytes($"data: {DateTime.Now:HH:mm:ss}\n\n");
+      response.OutputStream.Write(buffer, 0, buffer.Length);
+      response.OutputStream.Flush();
+
+      await Task.Delay(1000);
+    }
+  }
+}
 
 
   [TestFixture]
@@ -214,6 +234,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.HasStartBrowserInitiated, Is.False);
       });
     }
+
 
     [Test]
     public void Start_StartBrowserTrue_StartBrowserIsInitiated()
@@ -346,7 +367,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(actual, Is.EquivalentTo(expected));
       });
     }
-
+    
 
     [Test]
     public void OperationInvoked_StreamThrowsException_Returns500()
@@ -363,6 +384,56 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
         Assert.That(async () => await _client.GetStreamAsync("http://localhost:7000/brokenstreamer"),
                     Throws.InstanceOf<HttpRequestException>().With.Property("StatusCode").EqualTo(HttpStatusCode.InternalServerError));
+      });
+    }
+
+
+    [Test]
+    public void OperationInvoked_Heartbeat_CorrectResponseReceived()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
+
+        using var cts = new CancellationTokenSource();
+        // Prevent HttpClient from timing out on long-lived streams
+        using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost:7000/heartbeat");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+
+        try
+        {
+          var cnt = 1;
+          using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+          response.EnsureSuccessStatusCode();
+
+          await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+
+          // Pass the token into EnumerateAsync
+          await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync(cts.Token))
+          {
+            TestContext.Progress.WriteLine($"Event: {item.EventType} | Data: {item.Data}");
+            Assert.That(item.Data, Is.EqualTo("heartbeat"));
+              
+            // Trigger cancellation.
+            if( cnt++ >= 2 )
+            {
+              cts.Cancel(); 
+            }
+          }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when cts.Cancel() is called
+        }
       });
     }
   }

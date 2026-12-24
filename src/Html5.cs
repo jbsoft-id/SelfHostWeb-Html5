@@ -1,5 +1,5 @@
 /**********************************************************************************************************************
-** Copyright (c) 2025 jbSoft
+** Copyright (c) 2025-2026 jbSoft
 **
 This is a very simple HTML5 generator.  There are no frills and very few rules.  It is possible to create full HTML  
 documents or just parts like forms or tables only.  It is possible to generate documents that don't conform to any 
@@ -65,6 +65,9 @@ that their names are case insensitive.
   eCheckbox(string nameId, bool checked=false, string? label=null, Attribs? attributes=null)
   eDataList(string nameId, List<string> options, Attribs? attributes = null)
   eInput(string type, string nameId=null, value=null, Attribs? attributes=null)
+    NOTE: This element can accept a custom "buttonOverlay" attribute whose vlaue is the text of a html button element with the purpose of overlaying 
+          a button over the right side of the input element.  This couple be used to launch a helper dialog for inputs with comples formating.
+          See "Test Html5" in the example app.
   eRadioButton(string label, string group, string id, object value, Attribs? attributes=null)
   eSelect(string nameId, Dictionary<string, string> options, List<string>? defaultValues = null, string? prompt = null, Attribs? attributes = null)
   eSubmit(string nameId, string caption, Attribs? attributes = null)
@@ -74,7 +77,7 @@ The last parameter to all element methods is an optional attributes parameter of
 of a Dictionary where both the key and value are strings.  The keys are case-insensitive.  This serves as the collection
 of attributes associated with the HTML element.  There are two methods to pass them in.  The first is any of the 
 standard C# methods for dictionary initialization.  The second is a a simplified string format.  The following examples
-all set the same attributes.
+all create the same attributes.
 
   new Attribs { { "style", "color: chartreuse;" }, { "value", "Testing 123" } }
   new Attribs { ["style"] = "color: chartreuse;", ["value"] = "Testing 123" }
@@ -134,8 +137,10 @@ I want to acknowledge that I have broken one of the biggest "rules" of "good" so
 file' rule.  And depending on your persuasion, probably others.  We are all intitled to our opinions.  If you choose 
 not to use this software because of this or any other reason, you won't offend me.  If you choose to completely 
 reformat/restyle/rewrite this software, you won't offend me.  Just don't critisize me for my opinion.  Its mine.  (And 
-even if you do, you won't offend me.  I just don't care. :o )
+even if you do, you won't offend me.)
 **********************************************************************************************************************/
+
+#nullable enable
 
 using System.Dynamic;
 using System.Text;
@@ -148,7 +153,7 @@ namespace jbSoft.Reusable
   /// </summary>
   public class Attribs : Dictionary<string, string>
   {
-    private static Regex _attribPattern = new Regex(@"(?:^|\s*)(?<attrib>[a-zA-Z]+)(?: *= *(?<value>.*?))?(?:\n|$)");
+    private static Regex _attribPattern = new Regex(@"(?:^|\s*)(?<attrib>[a-zA-Z_][a-zA-Z0-9_.-]*)(?: *= *(?<value>.*?))?(?:\n|$)");
 
     public const string ID = "Id";
     public const string NAME = "Name";
@@ -483,7 +488,7 @@ namespace jbSoft.Reusable
         }
         else
         {
-          throw new Html5Exception($"Invalid value for {element}'s nameId argument.");
+          nameId = args[0]?.ToString();
         }
 
         if (args.Length >= 2)
@@ -524,7 +529,7 @@ namespace jbSoft.Reusable
         }
         else
         {
-          throw new Html5Exception($"Invalid value for {element}'s content argument.");
+          content = args[0]?.ToString() ?? "";
         }
 
         if (args.Length >= 2)
@@ -535,7 +540,7 @@ namespace jbSoft.Reusable
           }
           else
           {
-            throw new Html5Exception($"Invalid value for {element}'s nameId argument.");
+            nameId = args[1]?.ToString();
           }
 
           if (args.Length >= 3)
@@ -614,9 +619,23 @@ namespace jbSoft.Reusable
 
       if (args != null && args.Length >= 1 && args[0] is string nameId)
       {
-        if (args.Length >= 2 && args[1] is bool v)
+        if (args.Length >= 2)
         {
-          checkedVal = v;
+          if (args[1] is bool v)
+          {
+            checkedVal = v;
+          }
+          else if(args[1] is string)
+          {
+            if (!Boolean.TryParse((string?)args[1], out checkedVal))
+            {
+              checkedVal = false;
+            }
+          }
+          else
+          {
+            throw new Html5Exception("Unsupported type for checked parameter.");
+          }
         }
 
         if (args.Length >= 3 && args[2] is string w)
@@ -719,6 +738,7 @@ namespace jbSoft.Reusable
 
     private static string EnhancedInput(object?[]? args)
     {
+      string html = "";
       object? value = null;
       Attribs attributes = [];
 
@@ -749,7 +769,55 @@ namespace jbSoft.Reusable
       attributes["type"] = type;
       attributes["value"] = value?.ToString() ?? "";
 
-      return VoidElement("input", nameId, attributes);
+      // Determine if the input has the 'custom' buttonOverlay attribute.
+      var hasButton = attributes.TryGetValue("buttonOverlay", out var button) && button != null;
+      Attribs? divAttribs = null;
+
+      // If the input has buttonOverlay, remove it since it's not part of the element.
+      if( hasButton )
+      {
+        attributes.Remove("buttonOverlay");
+
+        if( attributes.TryGetValue("style", out var style) )
+        {
+          string pattern = @"width\s*:\s*([^;""']+)";
+
+          var width = ExtractWidthValue(pattern, style);
+
+          if( string.IsNullOrEmpty(width) )
+          {
+            divAttribs = new Attribs($"style=position: relative; display: inline-block;");
+          }
+          else
+          {
+            divAttribs = new Attribs($"style=position: relative; display: inline-block; width: {width}");
+          }
+
+          attributes["style"] = Regex.Replace(style, pattern, "width: 100%", RegexOptions.IgnoreCase);
+        }
+      }
+
+      html = VoidElement("input", nameId, attributes);
+
+      if( hasButton )
+      {
+        html = Element("div", html + button, null, divAttribs);
+      }
+
+      return html;
+    }
+
+
+    private static string ExtractWidthValue(string pattern, string html)
+    {
+      Match match = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+        
+      if( match.Success )
+      {
+        return match.Groups[1].Value.Trim();
+      }
+        
+      return string.Empty; // if no width is found
     }
 
 
