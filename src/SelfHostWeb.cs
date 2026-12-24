@@ -335,14 +335,7 @@ namespace jbSoft.Reusable
             response.OutputStream.Write(buffer, 0, buffer.Length);
           }
         }
-        // try
-        // {
-          response.Close();
-        // }
-        // catch(Exception)
-        // {
-        //   // Do nothing.
-        // }
+        response.Close();
       }
 
       if (clientRequestedShutdown)
@@ -1142,7 +1135,17 @@ namespace jbSoft.Reusable
     {
       byte[] buffer = Encoding.UTF8.GetBytes($"data: heartbeat\n\n");
 
-      while (true)
+      var loopForever = true;
+      var value = GetQueryStringValue("limit");
+      var limit = 0L;
+      var counter = 0L;
+
+      if( value != null && value.Length == 1 && long.TryParse(value[0], out limit) )
+      {
+        loopForever = false;
+      }
+
+      while( loopForever || counter++ < limit )
       {
         SelfHostWebLog.WriteLine("Sending heartbeat.");
 
@@ -1151,6 +1154,8 @@ namespace jbSoft.Reusable
 
         await Task.Delay(1000);
       }
+
+      return true;
     }
   }
 }

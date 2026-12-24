@@ -402,37 +402,22 @@ public class ClockStreamer : HttpOperation, IHttpStream
       {
         Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
 
-        using var cts = new CancellationTokenSource();
         // Prevent HttpClient from timing out on long-lived streams
         using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost:7000/heartbeat");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost:7000/heartbeat?limit=2");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
-        try
-        {
-          var cnt = 1;
-          using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-          response.EnsureSuccessStatusCode();
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
 
-          await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        await using var stream = await response.Content.ReadAsStreamAsync();
 
-          // Pass the token into EnumerateAsync
-          await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync(cts.Token))
-          {
-            TestContext.Progress.WriteLine($"Event: {item.EventType} | Data: {item.Data}");
-            Assert.That(item.Data, Is.EqualTo("heartbeat"));
-              
-            // Trigger cancellation.
-            if( cnt++ >= 2 )
-            {
-              cts.Cancel(); 
-            }
-          }
-        }
-        catch (OperationCanceledException)
+        // Pass the token into EnumerateAsync
+        await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync())
         {
-            // Expected when cts.Cancel() is called
+          TestContext.Progress.WriteLine($"Event: {item.EventType} | Data: {item.Data}");
+          Assert.That(item.Data, Is.EqualTo("heartbeat"));
         }
       });
     }
