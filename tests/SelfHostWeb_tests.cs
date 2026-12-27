@@ -283,8 +283,9 @@ namespace jbSoft.Reusable.Tests
     public void CancelToken_WhileListening_StopsListening()
     {
       // Arrange
+      var opExitCode = -99;
       _httpServer = new TestableHttpServer(7000);
-      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+      Task.Run(async () => opExitCode = await _httpServer.Start(_httpServer.CancellationTokenSource));
       Assume.That(_httpServer.TryWaitIsListeningState(true), Is.True);
 
       // Act
@@ -296,6 +297,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(false), Is.True);
         Assert.That(async () => await _client.PostAsync("http://localhost:7000/echo", new StringContent("Hello?")),
                     Throws.InstanceOf<HttpRequestException>());
+        Assert.That(opExitCode, Is.EqualTo(0));
       });
     }
 
@@ -304,12 +306,13 @@ namespace jbSoft.Reusable.Tests
     public void OperationInvoked_Shutdown_StopsListening()
     {
       // Arrange
+      var opExitCode = 0;
       _httpServer = new TestableHttpServer(7000);
-      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+      Task.Run(async () => opExitCode = await _httpServer.Start(_httpServer.CancellationTokenSource));
       Assume.That(_httpServer.TryWaitIsListeningState(true), Is.True);
 
       // Act
-      Task.Run(async () => await _client.PostAsync("http://localhost:7000/shutdown", new StringContent("")));
+      Task.Run(async () => await _client.GetAsync("http://localhost:7000/shutdown"));
 
       // Assert
       Assert.Multiple(() =>
@@ -317,6 +320,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(false), Is.True);
         Assert.That(async () => await _client.PostAsync("http://localhost:7000/echo", new StringContent("Hello?")),
                     Throws.InstanceOf<HttpRequestException>());
+        Assert.That(opExitCode, Is.EqualTo(-1));
       });
     }
 

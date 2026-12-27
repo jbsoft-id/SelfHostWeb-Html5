@@ -217,6 +217,10 @@ namespace jbSoft.Reusable
     /// browser will be started regardless of this parameter value.  The protected StartBrowser() method can be overridden
     /// to launch a client application other than the default browser or to pass special start parameters to the browser.
     /// </param>
+    /// <returns>
+    /// Zero unless the last HttpOperation.Process invokation returns a non-zero value which becomes the return value of this method.
+    /// </returns>
+
     public Task<int> Start(CancellationTokenSource cancellationTokenSource, bool startBrowser = false)
     {
       using (var listener = new HttpListener())
