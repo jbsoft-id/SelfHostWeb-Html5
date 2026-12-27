@@ -39,13 +39,36 @@ namespace jbSoft.Reusable.Tests
     }
   }
 
+
+
+  [HttpUri("/simple")]
+  public class Simple : HttpOperation
+  {
+    public override Task<int> Process()
+    {
+      Content = "Simple response.";
+      return base.Process();
+    }
+  }
+
+
+  [HttpUri("/redirected")]
+  public class Resdirected : HttpOperation
+  {
+    public override Task<int> Process()
+    {
+      throw new HttpRedirectException("/simple", statusCode: 307);
+    }
+  }
+
+
   [HttpUri("/echo")]
   public class EchoApi : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       Content = $"I heard {GetRequestBody()}";
-      return Task.FromResult(true);
+      return base.Process();
     }
   }
 
@@ -53,7 +76,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/brokentransaction")]
   public class MissingResource : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       throw new Exception("Transaction exception.");
     }
@@ -63,7 +86,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/brokenstreamer")]
   public class BrokenStreamer : HttpOperation, IHttpStream
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       throw new Exception("Stream exception.");
     }
@@ -73,7 +96,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/streamer")]
   public class Streamer : HttpOperation, IHttpStream
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       var response = Context.Response;
       List<string> alphabet = ["Alpha", "Bravo", "Charlie", "Delta"];
@@ -86,28 +109,28 @@ namespace jbSoft.Reusable.Tests
         await Task.Delay(100);
       });
 
-      return Task.FromResult(true);
+      return base.Process();
     }
   }
 
 
-[HttpUri("/clockstreamer")]
-public class ClockStreamer : HttpOperation, IHttpStream
-{
-  public override async Task<bool> Process()
+  [HttpUri("/clockstreamer")]
+  public class ClockStreamer : HttpOperation, IHttpStream
   {
-    var response = Context.Response;
-
-    while (true)
+    public override async Task<int> Process()
     {
-      byte[] buffer = Encoding.UTF8.GetBytes($"data: {DateTime.Now:HH:mm:ss}\n\n");
-      response.OutputStream.Write(buffer, 0, buffer.Length);
-      response.OutputStream.Flush();
+      var response = Context.Response;
 
-      await Task.Delay(1000);
+      while (true)
+      {
+        byte[] buffer = Encoding.UTF8.GetBytes($"data: {DateTime.Now:HH:mm:ss}\n\n");
+        response.OutputStream.Write(buffer, 0, buffer.Length);
+        response.OutputStream.Flush();
+
+        await Task.Delay(1000);
+      }
     }
   }
-}
 
 
   [TestFixture]
@@ -419,6 +442,53 @@ public class ClockStreamer : HttpOperation, IHttpStream
           TestContext.Progress.WriteLine($"Event: {item.EventType} | Data: {item.Data}");
           Assert.That(item.Data, Is.EqualTo("heartbeat"));
         }
+      });
+    }
+  
+  
+    [Test]
+    public void OperationInvoked_Redirect_CorrectResponseReceived()
+    {
+      // Request one resource that redirects the client to another "/simple" resource.  Make sure that   
+      // response is what is received.
+
+      // Arrange
+      _httpServer = new TestableHttpServer(65535);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        var response = await _client.GetAsync("http://localhost:65535/redirected");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.That(stringResponse, Is.EqualTo("Simple response."));
+      });
+    }
+
+
+    [Test]
+    public void OperationInvoked_NonexistentUrlWithCatchAllSet_ReturnsExpected()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      _httpServer.CatchAllOperationType = typeof(Simple);
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
+
+        var response = await _client.GetAsync($"http://localhost:7000/nonexistent");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.That(stringResponse, Is.EqualTo("Simple response."));
       });
     }
   }

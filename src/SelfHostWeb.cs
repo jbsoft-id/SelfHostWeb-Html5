@@ -138,7 +138,7 @@ namespace jbSoft.Reusable
   {
     private List<(Regex uriRegex, Type httpOp)> _httpOperations = [];
 
-    private Type? _catchAllOperationType = null;
+    public Type? CatchAllOperationType { get; set; } = null;
 
     /// <summary>
     /// Gets an indication of whether the HttpServer is listening for requests.
@@ -155,6 +155,8 @@ namespace jbSoft.Reusable
     /// </summary>
     public string ListenOn { get; private set; } = string.Empty;
 
+
+    private int _exitCode { get; set; } = 0;
 
     /// <summary>
     /// Constructs an instance and discovers subclasses of HttpOperation and the HttpUris they are 
@@ -191,7 +193,7 @@ namespace jbSoft.Reusable
 
           if( attr.CatchAll )
           {
-            _catchAllOperationType = type;
+            CatchAllOperationType = type;
           }
           else
           {
@@ -215,7 +217,7 @@ namespace jbSoft.Reusable
     /// browser will be started regardless of this parameter value.  The protected StartBrowser() method can be overridden
     /// to launch a client application other than the default browser or to pass special start parameters to the browser.
     /// </param>
-    public Task Start(CancellationTokenSource cancellationTokenSource, bool startBrowser = false)
+    public Task<int> Start(CancellationTokenSource cancellationTokenSource, bool startBrowser = false)
     {
       using (var listener = new HttpListener())
       {
@@ -272,7 +274,7 @@ namespace jbSoft.Reusable
         SelfHostWebLog.WriteLine($"Listener closed");
       }
 
-      return Task.CompletedTask;
+      return Task.FromResult(_exitCode);
     }
 
 
@@ -281,7 +283,7 @@ namespace jbSoft.Reusable
       Debug.Assert(result.AsyncState != null);
 
       HttpListenerContext? context = null;
-      bool clientRequestedShutdown = false;
+      int operationExitCode = 0;
       string? absPath = string.Empty;
       HttpListener listener = (HttpListener)result.AsyncState;
 
@@ -318,7 +320,7 @@ namespace jbSoft.Reusable
             else
             {
               SelfHostWebLog.WriteLine($"Found transactional HttpOperation: {httpOperation.GetType().Name}");
-              clientRequestedShutdown = !await InvokeHttpOperation(httpOperation);
+              operationExitCode = await InvokeHttpOperation(httpOperation);
             }
           }
           else
@@ -338,17 +340,18 @@ namespace jbSoft.Reusable
         response.Close();
       }
 
-      if (clientRequestedShutdown)
+      if (operationExitCode != 0)
       {
+        _exitCode = operationExitCode;
         StopListening(listener);
         SelfHostWebLog.WriteLine($"Listener stopped by client invoking {absPath}");
       }
     }
 
 
-    private async Task<bool> InvokeHttpOperation(HttpOperation httpOp)
+    private async Task<int> InvokeHttpOperation(HttpOperation httpOp)
     {
-      bool invocationResult = true;
+      int invocationResult = 0;
       HttpListenerResponse response = httpOp.Response;
 
       try
@@ -458,12 +461,12 @@ namespace jbSoft.Reusable
         }
       }
 
-      if( operation == null && _catchAllOperationType != null )
+      if( operation == null && CatchAllOperationType != null )
       {
-        operation = Activator.CreateInstance(_catchAllOperationType) as HttpOperation;
+        operation = Activator.CreateInstance(CatchAllOperationType) as HttpOperation;
         if( operation != null )
         {
-          SelfHostWebLog.WriteLine($"Falling back to the CatchAll operation {_catchAllOperationType.Name}.");
+          SelfHostWebLog.WriteLine($"Falling back to the CatchAll operation {CatchAllOperationType.Name}.");
           operation.Context = context;
         }
       }
@@ -699,11 +702,11 @@ namespace jbSoft.Reusable
     /// Process any request data and generate a response.
     /// </summary>
     /// <returns>
-    /// True indicating the server should continue running; false indicating the server should shutdown after this operation.
+    /// Zero (0) indicating the server should continue running; Non-zero indicating the server should shutdown after this operation.
     /// </returns>
-    public virtual Task<bool> Process()
+    public virtual Task<int> Process()
     {
-      return Task.FromResult(true);
+      return Task.FromResult(0);
     }
 
 
@@ -1047,11 +1050,11 @@ namespace jbSoft.Reusable
   [HttpUri("/favicon.ico")]
   public class Favicon : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       LoadContentFromResource("favicon.ico");
 
-      return Task.FromResult(true);
+      return base.Process();
     }
   }
 
@@ -1065,11 +1068,11 @@ namespace jbSoft.Reusable
   {
     public string File {get; set;} = "";
 
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       LoadContentFromResource(File);
 
-      return Task.FromResult(true);
+      return base.Process();
     }
   } 
 
@@ -1080,11 +1083,11 @@ namespace jbSoft.Reusable
   [HttpUri("/shutdown")]
   public class Shutdown : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       Content = "<!doctype html><html><body><h1>Shutting Down</h1><p>Server shutdown was requested.</p><p>Please close this window/tab.</p></body></html>";
 
-      return Task.FromResult(false);
+      return Task.FromResult(-1);
     }
   }
 
@@ -1097,7 +1100,7 @@ namespace jbSoft.Reusable
   [HttpUri("/restart")]
   public class Restart : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       var href = string.IsNullOrWhiteSpace(Request.Headers["Referer"]) ? "/" : Request.Headers["Referer"];
 
@@ -1120,7 +1123,7 @@ namespace jbSoft.Reusable
         }};
       </script></body></html>";
 
-      return Task.FromResult(false);
+      return Task.FromResult(1);
     }
   }
 
@@ -1131,7 +1134,7 @@ namespace jbSoft.Reusable
   [HttpUri("/heartbeat")]
   public class Heartbeat : HttpOperation, IHttpStream
   {
-    public override async Task<bool> Process()
+    public override async Task<int> Process()
     {
       byte[] buffer = Encoding.UTF8.GetBytes($"data: heartbeat\n\n");
 
@@ -1155,7 +1158,7 @@ namespace jbSoft.Reusable
         await Task.Delay(1000);
       }
 
-      return true;
+      return await base.Process();
     }
   }
 }

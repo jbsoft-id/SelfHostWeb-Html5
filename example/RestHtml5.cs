@@ -130,7 +130,7 @@ function UpdateTable()
 }";
 
 
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     dynamic html = new Html5();
 

@@ -5,7 +5,7 @@ using jbSoft.Reusable;
 [HttpUri("/index.html")]
 public class Index : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     View = $@"
     <h1>Self Hosted Web Server</h1>

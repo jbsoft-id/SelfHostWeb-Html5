@@ -7,7 +7,7 @@ using HttpMultipartParser;  // https://github.com/Http-Multipart-Data-Parser/Htt
 [HttpUri("/upload")]
 public class Upload : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     var placeholderValues = new PlaceholderValues
     {

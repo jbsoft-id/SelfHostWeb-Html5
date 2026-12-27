@@ -8,10 +8,8 @@ using jbSoft.Reusable;
 [HttpUri("/updatetable")]
 public class UpdateTable : HttpOperation
 {
-  public override Task<bool> Process()
+  public override async Task<int> Process()
   {
-    var result = false;
-
     var jsonString = GetRequestBody();
 
     if(jsonString != null)
@@ -53,11 +51,9 @@ public class UpdateTable : HttpOperation
           SelOpts = html.GetContent(),
           Footer = $"Showing {rows} rows.",
         });
-
-        result = true;
       }
     }
 
-    return Task.FromResult(result);
+    return await base.Process();
   }
 }

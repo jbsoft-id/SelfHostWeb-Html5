@@ -7,7 +7,7 @@ using jbSoft.Reusable;
 [HttpUri("/missingresource")]
 public class MissingResource : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     LoadContentFromResource("missingresource.ico");
 

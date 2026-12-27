@@ -11,7 +11,7 @@ public class RestApi : HttpOperation
   public string? Id { get; set; }
 
 
-  public override Task<bool> Process()
+  public override Task<int> Process()
   {
     ContentType = "application/json";
     Content = JsonSerializer.Serialize(new
@@ -24,6 +24,6 @@ public class RestApi : HttpOperation
       status = 1
     }, new JsonSerializerOptions { WriteIndented = true });
 
-    return Task.FromResult(true);
+    return base.Process();
   }
 }

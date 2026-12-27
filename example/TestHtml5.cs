@@ -5,7 +5,7 @@ using jbSoft.Reusable;
 [HttpUri("/testhtml5")]
 public class TestHtml5 : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     dynamic html = new Html5();
 
@@ -13,8 +13,6 @@ public class TestHtml5 : AppTemplateBase
     View = html
     .H1("Header One", null, new Attribs { { "style", "color: chartreuse;" } })
     .H2("Header 2", "Id2", "style=background-color: gray;")
-    .Script("", null, new Attribs { ["type"] = "text/javascript", ["src"] = "../jslibs/TableEditButtons.js" })
-    .Script("", null, "type=text/javascript\n disabled\n src=../jslibs/TableEditButtons.js\n style=vertical-align:middle; color: chartreuse;")
     .H4("Header 4", "Id4", "style=background-color: lime;")
     .H5("Header 5", "Id5", new Attribs { { "style", "color: chartreuse;" } })
     .Span("This is a span element.")
@@ -25,7 +23,7 @@ public class TestHtml5 : AppTemplateBase
     .eInput("email", "email", "john@mynetzone.net")
     .Br()
     .Label("Input with button overlay: ")
-    .eInput("text", "overlay", "overlay", $"style=color: grey; width: 300px;\n buttonOverlay={html.Button_("💡", "retpolbtn", "type=button\n style=position: absolute; top: 0; right: -6px; min-width: 24px; width: 24px; border: none; background-color: transparent;")}")
+    .eInput("text", "overlay", "overlay", $"style=color: grey; width: 300px;\n buttonOverlay={html.Button_("💡", "overlay_btn", "type=button\n style=position: absolute; top: 0; right: -6px; min-width: 24px; width: 24px; border: none; background-color: transparent;")}")
     .Br()
     .eRadioButton("One", "TestGrp", "rb1", 1)
     .eRadioButton("Two", "TestGrp", "rb2", 2)
@@ -46,6 +44,7 @@ public class TestHtml5 : AppTemplateBase
     .Label("HTML", null, "for=html")
     .eInput("radio", "fav_language", "CSS", "id=css")
     .Label("CSS", null, "for=css")
+    .Script("document.getElementById('overlay_btn').addEventListener('click', () => {alert('Overlay button clicked.');});")
     .GetContent();
 
     return await base.Process();

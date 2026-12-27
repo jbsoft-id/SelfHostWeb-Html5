@@ -8,7 +8,7 @@ using jbSoft.Reusable;
 [HttpUri("/postform.html")]
 public class PostForm : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     var entityBody = GetRequestBody() ?? "";
     var placeholderValues = new PlaceholderValues

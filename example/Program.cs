@@ -23,8 +23,6 @@ public class SimpleWebServer
 
     var server = new HttpServer(7999);
 
-    await server.Start(cancellationTokenSource);
-
-    return 0;
+    return await server.Start(cancellationTokenSource);
   }
 }
