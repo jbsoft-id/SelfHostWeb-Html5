@@ -8,7 +8,7 @@ using jbSoft.Reusable;
 [HttpUri("/updatetable")]
 public class UpdateTable : HttpOperation
 {
-  public override async Task<int> Process()
+  public override Task<int> Process()
   {
     var jsonString = GetRequestBody();
 
@@ -54,6 +54,6 @@ public class UpdateTable : HttpOperation
       }
     }
 
-    return await base.Process();
+    return base.Process();
   }
 }
