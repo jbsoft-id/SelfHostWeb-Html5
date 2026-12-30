@@ -474,6 +474,17 @@ namespace jbSoft.Reusable.Tests
 
 
     [Test]
+    public void CatchAllOperationType_SetToInvalidType_ThrowExceptionWithMessage()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act & Assert
+      Assert.That(() => _httpServer.CatchAllOperationType = typeof(HttpServer),
+                  Throws.TypeOf<Exception>().With.Message.EqualTo("Value must be assignable to HttpOperation."));
+    }
+
+    [Test]
     public void OperationInvoked_NonexistentUrlWithCatchAllSet_ReturnsExpected()
     {
       // Arrange

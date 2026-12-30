@@ -138,7 +138,19 @@ namespace jbSoft.Reusable
   {
     private List<(Regex uriRegex, Type httpOp)> _httpOperations = [];
 
-    public Type? CatchAllOperationType { get; set; } = null;
+    public Type? CatchAllOperationType
+    {
+      get { return _CatchAllOperationType; }
+      set
+      {
+        if ( value != null && !value.IsAssignableTo(typeof(HttpOperation)) )
+        {
+          throw new Exception("Value must be assignable to HttpOperation.");
+        }
+        _CatchAllOperationType = value;
+      }
+    }
+    private Type? _CatchAllOperationType = null;
 
     /// <summary>
     /// Gets an indication of whether the HttpServer is listening for requests.
@@ -728,7 +740,7 @@ namespace jbSoft.Reusable
 
       //SelfHostWebLog.WriteLine($"LoadContentFromResource extention: {extention}");
       // Adding the following two headers to attempt to allow the browser to cache these "static (ie. they are embedded at compile time
-      // and cannot be charged at runtime)" resources.
+      // and cannot be changed at runtime)" resources.
       //
       // This is how it is supposed to work.
       // Server Response: The server serves the resource with an ETag header containing its unique signature (e.g., ETag: "xyz123").
