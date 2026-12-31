@@ -65,8 +65,8 @@ that their names are case insensitive.
   eCheckbox(string nameId, bool checked=false, string? label=null, Attribs? attributes=null)
   eDataList(string nameId, List<string> options, Attribs? attributes = null)
   eInput(string type, string nameId=null, value=null, Attribs? attributes=null)
-    NOTE: This element can accept a custom "buttonOverlay" attribute whose vlaue is the text of a html button element with the purpose of overlaying 
-          a button over the right side of the input element.  This couple be used to launch a helper dialog for inputs with comples formating.
+    Note: This element can accept a custom "buttonOverlay" attribute whose value is the text of an html button element with the purpose of overlaying 
+          a button over the right side of the input element.  This could be used to launch a helper dialog for inputs with complex formating.
           See "Test Html5" in the example app.
   eRadioButton(string label, string group, string id, object value, Attribs? attributes=null)
   eSelect(string nameId, Dictionary<string, string> options, List<string>? defaultValues = null, string? prompt = null, Attribs? attributes = null)
