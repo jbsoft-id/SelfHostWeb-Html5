@@ -2,13 +2,16 @@
 <h2>Upload File(s)</h2>
 
 <p>
-This example makes use of a third party NuGET package called HttpMultipartParser to parse the request body.<br>
+This example demonstrates how to upload files to the server.  It makes use of a third party NuGET package called<br>
+HttpMultipartParser to parse the request body.  The package is not required for SelfHostWeb.cs, just this example.<br>
+This is just one way to do this.  There are likely many others.
 Note: The form's <b>enctype</b> must be set to <b>multipart/form-data.</b><br>
 This encoding allows the form to send input data and files in the same request.<br>
 <br>
-The page is initially loaded with with a GET request from the menu as show in the Request Data display below.<br>
+The page is initially loaded with with a GET request from the menu as shown in the Request Data display below.<br>
 Once the form is loaded and its inputs populated, the Upload button POSTs the form's data back to this URL. 
 HttpMultipartParser decodes the requst and lists input data and file names in the Request Data section.<br>
+The file(s) will be uploaded to the current working directory.  Of course this can be changed.
 </p>
 
 <div>

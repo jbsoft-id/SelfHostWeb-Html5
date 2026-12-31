@@ -1,5 +1,5 @@
 /**********************************************************************************************************************
-** Copyright (c) 2025 jbSoft
+** Copyright (c) 2025-2026 jbSoft
 **
 The SelfHostWeb software contained herein implements a flexible WEB server that can be easily embedded within a C# 
 application and is simple to use.  The intent is to provide a platform independant means to add a GUI to an 
@@ -38,27 +38,46 @@ The server can be shutdown in two ways: 1) The Start() method has a CancelationT
 used to stop the HttpServer as part of standard process termination, or 2) the client can cause the process to 
 terminate by invoking the /shutdown URL as noted below.
 
-Two URLs are supported by out of the box.
-  * /favicon.ico -  Which is commonly requested by modern browsers will work *if* a favicon.ico file is included in 
-                    the project as an embedded resource.  Include this in the .csproj file:
+Three URLs are supported by out of the box.
+  * /favicon.ico -  Commonly requested by modern browsers, this will work *if* a favicon.ico file is included in 
+                    the project as an embedded resource.
+
+                    Adding the following to the .csproj file will embed all files in the Resource folder into the assembly.
 
                     <ItemGroup>
-                      <EmbeddedResource Include="Resources/favicon.ico" />
+                      <EmbeddedResource Include="Resources/*" />
                     </ItemGroup>
+
+  * /resource/* -   This URL provides access to any embedded resource files in the assembly.  This can be handy for 
+                    accessing files like javascript libraries, style sheets, and images.  Supported extensions 
+                    include:(.js, .css, .ico, .png)
 
   * /shutdown -     This URL will cause the web server to shutdown and return execution to the part of the application
                     that called the Start() method.
+
+  * /restart -      This URL works like the /shutdown URL with the addition of the response page starting to listen 
+                    for a 'heartbeat' server sent event.  When the server starts back up and is able to send the event,
+                    the restart web page automatically redirects back to the page that referred to the restart.
+                    This can be helpful during development when used with a script that loops over building and running
+                    the application.
+
+  * /heartbeat -    This URL sends the heartbeat server sent event message used by the /restart page to know when the
+                    server is back running.
 
 In addition, it will be necessary to declare additional subclasses of HttpOperation in order for the server instance 
 to do anything useful.  See the class documentation for HttpOperation for details.
 **********************************************************************************************************************/
 
+#nullable enable
+
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Web;
 
 namespace jbSoft.Reusable
 {
@@ -117,8 +136,21 @@ namespace jbSoft.Reusable
   /// </summary>
   public class HttpServer
   {
-    private List<(string uri, Type httpTrans)> _httpOperations = [];
+    private List<(Regex uriRegex, Type httpOp)> _httpOperations = [];
 
+    public Type? CatchAllOperationType
+    {
+      get { return _CatchAllOperationType; }
+      set
+      {
+        if ( value != null && !value.IsAssignableTo(typeof(HttpOperation)) )
+        {
+          throw new Exception("Value must be assignable to HttpOperation.");
+        }
+        _CatchAllOperationType = value;
+      }
+    }
+    private Type? _CatchAllOperationType = null;
 
     /// <summary>
     /// Gets an indication of whether the HttpServer is listening for requests.
@@ -135,6 +167,8 @@ namespace jbSoft.Reusable
     /// </summary>
     public string ListenOn { get; private set; } = string.Empty;
 
+
+    private int _exitCode { get; set; } = 0;
 
     /// <summary>
     /// Constructs an instance and discovers subclasses of HttpOperation and the HttpUris they are 
@@ -154,7 +188,7 @@ namespace jbSoft.Reusable
                                                             type.IsSubclassOf(typeof(HttpOperation))
                                                             // The following line will exclude all but the default HttpOperation types.
                                                             //&& type.FullName.StartsWith("jbSoft.Reusable.")
-                                                            );
+                                                           );
 
       SelfHostWebLog.WriteLine("Classes inheriting from HttpOperation:");
       foreach (Type type in derivedClasses)
@@ -169,9 +203,16 @@ namespace jbSoft.Reusable
             first = false;
           }
 
-          SelfHostWebLog.WriteLine($"  > {attr.Uri}");
-
-          _httpOperations.Add((attr.Uri, type));
+          if( attr.CatchAll )
+          {
+            CatchAllOperationType = type;
+          }
+          else
+          {
+            SelfHostWebLog.WriteLine($"  > {attr.Uri}");
+          
+            _httpOperations.Add((new Regex($"^{attr.Uri}$"), type));
+          }
         }
       }
     }
@@ -187,7 +228,12 @@ namespace jbSoft.Reusable
     /// that this server is listening.  Note, that if the port number (optional constructor parameter) is left at zero the
     /// browser will be started regardless of this parameter value.  The protected StartBrowser() method can be overridden
     /// to launch a client application other than the default browser or to pass special start parameters to the browser.
-    public Task Start(CancellationTokenSource cancellationTokenSource, bool startBrowser = false)
+    /// </param>
+    /// <returns>
+    /// Zero unless the last HttpOperation.Process invokation returns a non-zero value which becomes the return value of this method.
+    /// </returns>
+
+    public Task<int> Start(CancellationTokenSource cancellationTokenSource, bool startBrowser = false)
     {
       using (var listener = new HttpListener())
       {
@@ -203,9 +249,6 @@ namespace jbSoft.Reusable
         {
           Port = GetAvailableTcpPort();
 
-          // Add a close message to the shutdown response, since we are using an ephemeral port that won't be known
-          // to the user and the browser will be started automatically.
-          Shutdown.AddCloseMsg = true;
           strtBrwsr = true;
         }
 
@@ -247,7 +290,7 @@ namespace jbSoft.Reusable
         SelfHostWebLog.WriteLine($"Listener closed");
       }
 
-      return Task.CompletedTask;
+      return Task.FromResult(_exitCode);
     }
 
 
@@ -256,7 +299,7 @@ namespace jbSoft.Reusable
       Debug.Assert(result.AsyncState != null);
 
       HttpListenerContext? context = null;
-      bool clientRequestedShutdown = false;
+      int operationExitCode = 0;
       string? absPath = string.Empty;
       HttpListener listener = (HttpListener)result.AsyncState;
 
@@ -288,12 +331,12 @@ namespace jbSoft.Reusable
             if (httpOperation is IHttpStream)
             {
               SelfHostWebLog.WriteLine($"Found streaming HttpOperation: {httpOperation.GetType().Name}");
-              await InvokeHttpStream(httpOperation, context);
+              await InvokeHttpStream(httpOperation);
             }
             else
             {
               SelfHostWebLog.WriteLine($"Found transactional HttpOperation: {httpOperation.GetType().Name}");
-              clientRequestedShutdown = !await InvokeHttpTransaction(httpOperation, context);
+              operationExitCode = await InvokeHttpOperation(httpOperation);
             }
           }
           else
@@ -313,33 +356,41 @@ namespace jbSoft.Reusable
         response.Close();
       }
 
-      if (clientRequestedShutdown)
+      if (operationExitCode != 0)
       {
+        _exitCode = operationExitCode;
         StopListening(listener);
         SelfHostWebLog.WriteLine($"Listener stopped by client invoking {absPath}");
       }
     }
 
-    private async Task<bool> InvokeHttpTransaction(HttpOperation httpTrans, HttpListenerContext context)
+
+    private async Task<int> InvokeHttpOperation(HttpOperation httpOp)
     {
-      bool invocationResult = true;
-      HttpListenerResponse response = context.Response;
+      int invocationResult = 0;
+      HttpListenerResponse response = httpOp.Response;
 
       try
       {
-        invocationResult = await httpTrans.Process();
-        response.StatusCode = httpTrans.StatusCode;
-        response.ContentType = httpTrans.ContentType;
-        response.ContentLength64 = httpTrans.OutputBuffer.Length;
-        response.OutputStream.Write(httpTrans.OutputBuffer, 0, httpTrans.OutputBuffer.Length);
+        invocationResult = await httpOp.Process();
+        response.StatusCode = httpOp.StatusCode;
+        response.ContentType = httpOp.ContentType;
+        response.ContentLength64 = httpOp.OutputBuffer.Length;
+        response.OutputStream.Write(httpOp.OutputBuffer, 0, httpOp.OutputBuffer.Length);
+      }
+      catch (HttpRedirectException ex)
+      {
+        response.StatusCode = ex.StatusCode;
+        response.AddHeader("Location", ex.Url);
+        response.ContentLength64 = 0;
       }
       catch (Exception ex)
       {
-        SelfHostWebLog.WriteLine($"HttpOperation exception PATH: {httpTrans.AbsolutePath} MESSAGE: {ex.Message}");
+        SelfHostWebLog.WriteLine($"HttpOperation exception PATH: {httpOp.AbsolutePath} MESSAGE: {ex.Message}");
         string responseString = $@"<html>
                 <body>
                   <h1>500 Internal Server Error</h1>
-                  <p>Processing the requested URL {httpTrans.AbsolutePath} was not successful.</p>
+                  <p>Processing the requested URL {httpOp.AbsolutePath} was not successful.</p>
                   <pre>{ex}</pre>
                 </body>
               </html>";
@@ -355,9 +406,9 @@ namespace jbSoft.Reusable
     }
 
 
-    private async Task InvokeHttpStream(HttpOperation httpStream, HttpListenerContext context)
+    private async Task InvokeHttpStream(HttpOperation httpStream)
     {
-      HttpListenerResponse response = context.Response;
+      HttpListenerResponse response = httpStream.Response;
 
       try
       {
@@ -395,22 +446,21 @@ namespace jbSoft.Reusable
 
       foreach (var item in _httpOperations)
       {
-        var regex = new Regex($"^{item.uri}$");
-        var match = regex.Match(uri);
+        var match = item.uriRegex.Match(uri);
 
         if (match.Success)
         {
-          operation = Activator.CreateInstance(item.httpTrans) as HttpOperation;
+          operation = Activator.CreateInstance(item.httpOp) as HttpOperation;
 
           if (operation != null)
           {
             operation.Context = context;
 
-            foreach (var grpName in regex.GetGroupNames().Skip(1))
+            foreach (var grpName in item.uriRegex.GetGroupNames().Skip(1))
             {
               SelfHostWebLog.WriteLine($"Group[{grpName}] = {match.Groups[grpName]}");
 
-              var propertyInfo = item.httpTrans.GetProperty(grpName);
+              var propertyInfo = item.httpOp.GetProperty(grpName);
 
               if (propertyInfo != null)
               {
@@ -418,12 +468,22 @@ namespace jbSoft.Reusable
               }
               else
               {
-                throw new MissingMemberException(item.httpTrans.Name, grpName);
+                throw new MissingMemberException(item.httpOp.Name, grpName);
               }
             }
           }
 
           break;
+        }
+      }
+
+      if( operation == null && CatchAllOperationType != null )
+      {
+        operation = Activator.CreateInstance(CatchAllOperationType) as HttpOperation;
+        if( operation != null )
+        {
+          SelfHostWebLog.WriteLine($"Falling back to the CatchAll operation {CatchAllOperationType.Name}.");
+          operation.Context = context;
         }
       }
 
@@ -451,6 +511,7 @@ namespace jbSoft.Reusable
         tmpSocket.Close();
       }
     }
+
 
     /// <summary>
     /// Opens the default browser to the base URL for the server when Start() is called.  This method
@@ -494,15 +555,23 @@ namespace jbSoft.Reusable
   /// </remarks>
   /// <example>
   ///   [HttpUri("/rest.api")]
-  ///   [HttpUri(@"/rest.api/item/(?<Id>\d+)")]
+  ///   [HttpUri(@"/rest.api/item/(?&lt;Id&gt;\d+)")]
   /// </example>
   [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = true)]
   public class HttpUriAttribute : Attribute
   {
+    private static bool _oneCatchAll = false;
+
     /// <summary>
     /// Gets the URI for this attribute.
     /// </summary>
     public string Uri { get; private set; }
+
+    /// <summary>
+    /// Gets and indication of weather or not this is a catch all, meaning the decorated HttpOpearion 
+    /// should be used for requests that do not have another match.
+    /// </summary>
+    public bool CatchAll { get; private set; } = false;
 
 
     /// <summary>
@@ -524,6 +593,26 @@ namespace jbSoft.Reusable
 
       Uri = uri;
     }
+
+    /// <summary>
+    /// Constructor.
+    /// </summary>
+    /// <param name="catchAll">a true value indicates the decorated HttpOperation should be used for requests
+    /// that do not have another matching operation.</param>
+    public HttpUriAttribute(bool catchAll)
+    {
+      Uri = "";
+
+      if( !_oneCatchAll )
+      {
+        CatchAll = catchAll;
+        _oneCatchAll = true;
+      }
+      else
+      {
+        Environment.FailFast("Only one HttpOperation can be decorated with the Catch All HttpUri attribute.");
+      }
+    }
   }
 
 
@@ -541,7 +630,8 @@ namespace jbSoft.Reusable
     private byte[] _outputBuffer = [];
     public string[]? QueryStringKeys { get; private set; } = null;
 
-    protected HttpListenerRequest Request { get { return Context.Request; } }
+    public HttpListenerRequest Request { get { return Context.Request; } }
+    public HttpListenerResponse Response { get { return Context.Response; } }
 
     /// <summary>
     /// Gets a value indicating if the request has a query string.
@@ -569,6 +659,7 @@ namespace jbSoft.Reusable
           var b = Request.QueryString.AllKeys.Where(k => !string.IsNullOrWhiteSpace(k)) ?? [];
 
 #pragma warning disable CS8601 // Possible null reference assignment.
+          // Combine the a and b arrays into a single new array.
           QueryStringKeys = [.. a, .. b];
 #pragma warning restore CS8601 // Possible null reference assignment.
         }
@@ -627,11 +718,11 @@ namespace jbSoft.Reusable
     /// Process any request data and generate a response.
     /// </summary>
     /// <returns>
-    /// True indicating the server should continue running; false indicating the server should shutdown after this operation.
+    /// Zero (0) indicating the server should continue running; Non-zero indicating the server should shutdown after this operation.
     /// </returns>
-    public virtual Task<bool> Process()
+    public virtual Task<int> Process()
     {
-      return Task.FromResult(true);
+      return Task.FromResult(0);
     }
 
 
@@ -645,29 +736,58 @@ namespace jbSoft.Reusable
     /// </remarks>
     protected void LoadContentFromResource(string name)
     {
-      switch (Path.GetExtension(name))
+      var extention = Path.GetExtension(name);
+
+      //SelfHostWebLog.WriteLine($"LoadContentFromResource extention: {extention}");
+      // Adding the following two headers to attempt to allow the browser to cache these "static (ie. they are embedded at compile time
+      // and cannot be changed at runtime)" resources.
+      //
+      // This is how it is supposed to work.
+      // Server Response: The server serves the resource with an ETag header containing its unique signature (e.g., ETag: "xyz123").
+      //                  The browser caches both the file and the ETag.
+      // Subsequent Request: When the client needs the resource again, it sends a conditional request containing the stored ETag in 
+      //                     an If-None-Match header (If-None-Match: "xyz123"). 
+      // Server Validation: The server compares the client's ETag with the current server-side version of the resource.
+      //     If unchanged: The server returns an empty 304 Not Modified status code. The client safely reuses its cached version, saving
+      //                   massive amounts of bandwidth and data transfer.
+      //     If changed: The server returns a 200 OK status code along with the brand-new content and a updated ETag.
+      //
+      // FIXME: Using the developer tools in the browser, I cannot verify this is working as expected.  The request doesn't seem to 
+      // include the "ETag" header.  Look into this more.
+      Response.AddHeader("Last-Modified", System.Diagnostics.Process.GetCurrentProcess().StartTime.Ticks.ToString());
+      Response.AddHeader("ETag", System.Diagnostics.Process.GetCurrentProcess().StartTime.Ticks.ToString());
+
+      switch (extention)
       {
         case ".png":
           ContentType = "image/png";
-          _outputBuffer = ReadResource(name) ?? [];
           break;
 
         case ".ico":
           ContentType = "image/x-icon";
-          _outputBuffer = ReadResource(name) ?? [];
+          break;
+
+        case ".js":
+          ContentType = "text/javascript";
+          break;
+
+        case ".css":
+          ContentType = "text/css";
           break;
 
         default:
           throw new Exception($"Unsupported resource type: {name}");
       }
+
+      _outputBuffer = ReadResource(name) ?? [];
     }
 
 
     /// <summary>
-    /// Loads an imbedded template resource document and then replaces the template's
+    /// Loads an embedded template resource document and then replaces the template's
     /// Mustache placeholders ( eg. {{VAR}} ) with appropriate values from the given PlaceHolders collection.
     /// Note: The Mustache placeholder can optionally be inclosed in C-style comments ( eg. /*{{VAR}}*/ ) to avoid 
-    /// some editors considering them syntax errors in some HTML sections, like <style>.
+    /// some editors considering them syntax errors in some HTML sections, like &lt;style&gt;.
     /// </summary>
     /// <param name="name">The name of the embedded resource to load.</param>
     /// <param name="placeholders">A dictionary where the keys are placeholder names and the values are the replacement text.</param>
@@ -728,7 +848,7 @@ namespace jbSoft.Reusable
     /// <exception cref="Exception">
     /// Thrown if resource cannot be found.
     /// </exception>
-    private static byte[] ReadResource(string name)
+    protected static byte[] ReadResource(string name)
     {
       var resource = string.Empty;
       var buffer = new byte[0];
@@ -864,6 +984,73 @@ namespace jbSoft.Reusable
 
       return body;
     }
+
+
+    /// <summary>
+    /// Fetchs the parameters that were POSTed in the request.
+    /// </summary>
+    /// <returns>The name value collection of parameters if there are any.  Null if the http request method is not POST.</returns>
+    /// <exception cref="Html5Exception">Thrown if the ContentType is not application/x-www-form-urlencoded.</exception>
+    protected NameValueCollection? FetchPostParams()
+    {
+      NameValueCollection? result = null;
+
+      if( HttpMethod == "POST" )
+      {
+        if( Request.ContentType == "application/x-www-form-urlencoded" )
+        {
+          string query = HttpUtility.UrlDecode(GetRequestBody() ?? "");
+          result = HttpUtility.ParseQueryString(query);
+        }
+        else
+        {
+          throw new Html5Exception($"{Request.ContentType} is currently not supported.");
+        }
+      }
+
+      return result;
+    }
+  }
+
+
+  /// <summary>
+  /// A special type of exception that when thrown from an HttpOperation will cause the server to 
+  /// respond to the client with a redirect response.
+  /// </summary>
+  public class HttpRedirectException : Exception
+  {
+    /// <summary>
+    /// Gets or sets the response status code in the range of 300-307.
+    /// </summary>
+    public int StatusCode
+    {
+      get => _StatusCode;
+      set
+      {
+        if( value < 300 || value > 307 )
+        {
+          throw new ArgumentOutOfRangeException(nameof(value), value, "StatusCode must be between 300 and 307 inclusive.");
+        }
+        _StatusCode = value;
+      }
+    }
+    private int _StatusCode;
+
+    /// <summary>
+    /// Gets or sets the URL to redirect to.
+    /// </summary>
+    public string Url { get; set; }
+
+    /// <summary>
+    /// Constructor.
+    /// </summary>
+    /// <param name="url">The url to redirect to.</param>
+    /// <param name="statusCode">The response status code in the range of 300-307.</param>
+    public HttpRedirectException(string url, int statusCode=301)
+    {
+      Url = url;
+      StatusCode = statusCode;
+    }
   }
 
 
@@ -879,51 +1066,115 @@ namespace jbSoft.Reusable
   [HttpUri("/favicon.ico")]
   public class Favicon : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       LoadContentFromResource("favicon.ico");
 
-      return Task.FromResult(true);
+      return base.Process();
     }
   }
 
 
   /// <summary>
-  /// Handles a shutdown request and terminates the Server.
+  /// Handles requests for files that have been embedded as resources.
+  /// This Can be handy for things like javascript files and style sheets, as well as other things.
+  /// </summary>
+  [HttpUri("/resource/(?<File>.+)$")]
+  public class Resource : HttpOperation
+  {
+    public string File {get; set;} = "";
+
+    public override Task<int> Process()
+    {
+      LoadContentFromResource(File);
+
+      return base.Process();
+    }
+  } 
+
+
+  /// <summary>
+  /// Handles a shutdown request and terminates the server.
   /// </summary>
   [HttpUri("/shutdown")]
   public class Shutdown : HttpOperation
   {
-    /// <summary>
-    /// Gets or sets an indication of whether or not a Restart link should be added to the response page.
-    /// If the restart link is added, it will link to the referer, making it very easy to return to the 
-    /// previous URL location at the time the shutdown was requested.  This is very handy during development.
-    /// </summary>
-    public static bool AddRestartUrl { get; set; } = false;
+    public override Task<int> Process()
+    {
+      Content = "<!doctype html><html><body><h1>Shutting Down</h1><p>Server shutdown was requested.</p><p>Please close this window/tab.</p></body></html>";
 
-    /// <summary>
-    /// Gets or sets an indication of where a "Please close this window/tab." message is added to the response.
-    /// This is set automatically when using a non-fixed port for the HttpServer.
-    /// Note that setting this to true will override AddRestartUrl, since restarted likely won't be possible when
-    /// using a non-fixed port.
-    /// </summary>
-    internal static bool AddCloseMsg { get; set; } = false;
+      return Task.FromResult(-1);
+    }
+  }
 
 
-    public override Task<bool> Process()
+  /// <summary>
+  /// Handles a restart request and terminates the server while starting a javascript listener for the heartbeat 
+  /// message.  When the server has restarted and is able to send the heartbeat message, the javascipt redirects
+  /// back the the page that was active when the /restart was requested.
+  /// </summary>
+  [HttpUri("/restart")]
+  public class Restart : HttpOperation
+  {
+    public override Task<int> Process()
     {
       var href = string.IsNullOrWhiteSpace(Request.Headers["Referer"]) ? "/" : Request.Headers["Referer"];
-      var extraBodyPart = AddRestartUrl ? $"<a href='{href}'>Restart</a>" : "";
 
-      if (AddCloseMsg)
+      Content = @$"
+      <!doctype html><html><body><h1>Restarting</h1><p>Server restart was requested.</p><p>Returning to <b>{href}</b> when the server is running again.</p>
+      
+      <script>
+        let restarting = false;
+        const eventSource = new EventSource('/heartbeat');
+        eventSource.onmessage = (event) =>
+        {{
+          if( restarting )  window.location.replace(""{href}"");
+        }}
+        eventSource.onerror = () => 
+        {{
+          if (eventSource.readyState === EventSource.CONNECTING)
+          {{
+            restarting = true;
+          }}
+        }};
+      </script></body></html>";
+
+      return Task.FromResult(1);
+    }
+  }
+
+
+  /// <summary>
+  /// Handles requests for the heartbeat server sent event.
+  /// </summary>
+  [HttpUri("/heartbeat")]
+  public class Heartbeat : HttpOperation, IHttpStream
+  {
+    public override async Task<int> Process()
+    {
+      byte[] buffer = Encoding.UTF8.GetBytes($"data: heartbeat\n\n");
+
+      var loopForever = true;
+      var value = GetQueryStringValue("limit");
+      var limit = 0L;
+      var counter = 0L;
+
+      if( value != null && value.Length == 1 && long.TryParse(value[0], out limit) )
       {
-        // Doesn't make sense to have a close message and a restart, so replace any restart if adding the close message.
-        extraBodyPart = "<p>Please close this window/tab.</p>";
+        loopForever = false;
       }
 
-      Content = $"<html><body><h1>Shutting Down</h1><p>Server shutdown was requested.</p>{extraBodyPart}</body></html>";
+      while( loopForever || counter++ < limit )
+      {
+        SelfHostWebLog.WriteLine("Sending heartbeat.");
 
-      return Task.FromResult(false);
+        Response.OutputStream.Write(buffer, 0, buffer.Length);
+        Response.OutputStream.Flush();
+
+        await Task.Delay(1000);
+      }
+
+      return await base.Process();
     }
   }
 }

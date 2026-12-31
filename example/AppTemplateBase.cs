@@ -32,6 +32,7 @@ public class AppTemplateBase : HttpOperation
       <a href=""brokenstreamer"">Stream Exception</a>
     <p>Internal Ops</p>
       <a href=""testtemplate"">GetTemplateFromResource()</a>
+      <a href=""restart"">Rebuild & Restart</a>
       <a href=""shutdown"">Shutdown</a>";
 
     Style = @"
@@ -47,7 +48,7 @@ public class AppTemplateBase : HttpOperation
   }
 
 
-  public override Task<bool> Process()
+  public override Task<int> Process()
   {
     placeholders["Style"] = Style;
     placeholders["View"] = View;
@@ -55,6 +56,6 @@ public class AppTemplateBase : HttpOperation
 
     Content = FetchTemplateFromResource("AppTemplate.html", placeholders, reportMissingPlaceholders: false);
 
-    return Task.FromResult(true);
+    return base.Process();
   }
 }

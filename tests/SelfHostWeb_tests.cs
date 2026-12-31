@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.ServerSentEvents;
 using System.Text;
 using NUnit.Framework;
@@ -38,13 +39,36 @@ namespace jbSoft.Reusable.Tests
     }
   }
 
+
+
+  [HttpUri("/simple")]
+  public class Simple : HttpOperation
+  {
+    public override Task<int> Process()
+    {
+      Content = "Simple response.";
+      return base.Process();
+    }
+  }
+
+
+  [HttpUri("/redirected")]
+  public class Resdirected : HttpOperation
+  {
+    public override Task<int> Process()
+    {
+      throw new HttpRedirectException("/simple", statusCode: 307);
+    }
+  }
+
+
   [HttpUri("/echo")]
   public class EchoApi : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       Content = $"I heard {GetRequestBody()}";
-      return Task.FromResult(true);
+      return base.Process();
     }
   }
 
@@ -52,7 +76,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/brokentransaction")]
   public class MissingResource : HttpOperation
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       throw new Exception("Transaction exception.");
     }
@@ -62,7 +86,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/brokenstreamer")]
   public class BrokenStreamer : HttpOperation, IHttpStream
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       throw new Exception("Stream exception.");
     }
@@ -72,7 +96,7 @@ namespace jbSoft.Reusable.Tests
   [HttpUri("/streamer")]
   public class Streamer : HttpOperation, IHttpStream
   {
-    public override Task<bool> Process()
+    public override Task<int> Process()
     {
       var response = Context.Response;
       List<string> alphabet = ["Alpha", "Bravo", "Charlie", "Delta"];
@@ -85,7 +109,26 @@ namespace jbSoft.Reusable.Tests
         await Task.Delay(100);
       });
 
-      return Task.FromResult(true);
+      return base.Process();
+    }
+  }
+
+
+  [HttpUri("/clockstreamer")]
+  public class ClockStreamer : HttpOperation, IHttpStream
+  {
+    public override async Task<int> Process()
+    {
+      var response = Context.Response;
+
+      while (true)
+      {
+        byte[] buffer = Encoding.UTF8.GetBytes($"data: {DateTime.Now:HH:mm:ss}\n\n");
+        response.OutputStream.Write(buffer, 0, buffer.Length);
+        response.OutputStream.Flush();
+
+        await Task.Delay(1000);
+      }
     }
   }
 
@@ -215,6 +258,7 @@ namespace jbSoft.Reusable.Tests
       });
     }
 
+
     [Test]
     public void Start_StartBrowserTrue_StartBrowserIsInitiated()
     {
@@ -239,8 +283,9 @@ namespace jbSoft.Reusable.Tests
     public void CancelToken_WhileListening_StopsListening()
     {
       // Arrange
+      var opExitCode = -99;
       _httpServer = new TestableHttpServer(7000);
-      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+      Task.Run(async () => opExitCode = await _httpServer.Start(_httpServer.CancellationTokenSource));
       Assume.That(_httpServer.TryWaitIsListeningState(true), Is.True);
 
       // Act
@@ -252,6 +297,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(false), Is.True);
         Assert.That(async () => await _client.PostAsync("http://localhost:7000/echo", new StringContent("Hello?")),
                     Throws.InstanceOf<HttpRequestException>());
+        Assert.That(opExitCode, Is.EqualTo(0));
       });
     }
 
@@ -260,12 +306,13 @@ namespace jbSoft.Reusable.Tests
     public void OperationInvoked_Shutdown_StopsListening()
     {
       // Arrange
+      var opExitCode = 0;
       _httpServer = new TestableHttpServer(7000);
-      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+      Task.Run(async () => opExitCode = await _httpServer.Start(_httpServer.CancellationTokenSource));
       Assume.That(_httpServer.TryWaitIsListeningState(true), Is.True);
 
       // Act
-      Task.Run(async () => await _client.PostAsync("http://localhost:7000/shutdown", new StringContent("")));
+      Task.Run(async () => await _client.GetAsync("http://localhost:7000/shutdown"));
 
       // Assert
       Assert.Multiple(() =>
@@ -273,6 +320,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(false), Is.True);
         Assert.That(async () => await _client.PostAsync("http://localhost:7000/echo", new StringContent("Hello?")),
                     Throws.InstanceOf<HttpRequestException>());
+        Assert.That(opExitCode, Is.EqualTo(-1));
       });
     }
 
@@ -346,7 +394,7 @@ namespace jbSoft.Reusable.Tests
         Assert.That(actual, Is.EquivalentTo(expected));
       });
     }
-
+    
 
     [Test]
     public void OperationInvoked_StreamThrowsException_Returns500()
@@ -363,6 +411,99 @@ namespace jbSoft.Reusable.Tests
         Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
         Assert.That(async () => await _client.GetStreamAsync("http://localhost:7000/brokenstreamer"),
                     Throws.InstanceOf<HttpRequestException>().With.Property("StatusCode").EqualTo(HttpStatusCode.InternalServerError));
+      });
+    }
+
+
+    [Test]
+    public void OperationInvoked_Heartbeat_CorrectResponseReceived()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
+
+        // Prevent HttpClient from timing out on long-lived streams
+        using var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost:7000/heartbeat?limit=2");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+
+        await using var stream = await response.Content.ReadAsStreamAsync();
+
+        // Pass the token into EnumerateAsync
+        await foreach (SseItem<string> item in SseParser.Create(stream).EnumerateAsync())
+        {
+          TestContext.Progress.WriteLine($"Event: {item.EventType} | Data: {item.Data}");
+          Assert.That(item.Data, Is.EqualTo("heartbeat"));
+        }
+      });
+    }
+  
+  
+    [Test]
+    public void OperationInvoked_Redirect_CorrectResponseReceived()
+    {
+      // Request one resource that redirects the client to another "/simple" resource.  Make sure that   
+      // response is what is received.
+
+      // Arrange
+      _httpServer = new TestableHttpServer(65535);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        var response = await _client.GetAsync("http://localhost:65535/redirected");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.That(stringResponse, Is.EqualTo("Simple response."));
+      });
+    }
+
+
+    [Test]
+    public void CatchAllOperationType_SetToInvalidType_ThrowExceptionWithMessage()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act & Assert
+      Assert.That(() => _httpServer.CatchAllOperationType = typeof(HttpServer),
+                  Throws.TypeOf<Exception>().With.Message.EqualTo("Value must be assignable to HttpOperation."));
+    }
+
+    [Test]
+    public void OperationInvoked_NonexistentUrlWithCatchAllSet_ReturnsExpected()
+    {
+      // Arrange
+      _httpServer = new TestableHttpServer(7000);
+
+      // Act
+      Task.Run(() => _httpServer.Start(_httpServer.CancellationTokenSource));
+
+      _httpServer.CatchAllOperationType = typeof(Simple);
+
+      // Assert
+      Assert.Multiple(async () =>
+      {
+        Assert.That(_httpServer.TryWaitIsListeningState(true), Is.True);
+
+        var response = await _client.GetAsync($"http://localhost:7000/nonexistent");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        var stringResponse = await response.Content.ReadAsStringAsync();
+        Assert.That(stringResponse, Is.EqualTo("Simple response."));
       });
     }
   }

@@ -5,7 +5,7 @@ using jbSoft.Reusable;
 [HttpUri("/clockstreamer")]
 public class ClockStreamer : HttpOperation, IHttpStream
 {
-  public override async Task<bool> Process()
+  public override async Task<int> Process()
   {
     var response = Context.Response;
 

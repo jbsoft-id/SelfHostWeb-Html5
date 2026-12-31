@@ -7,7 +7,7 @@ using jbSoft.Reusable;
 [HttpUri("/brokenstreamer")]
 public class BrokenStreamer : HttpOperation, IHttpStream
 {
-  public override Task<bool> Process()
+  public override Task<int> Process()
   {
     throw new Exception("Stream exception.");
   }

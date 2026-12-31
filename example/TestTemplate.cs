@@ -5,7 +5,7 @@ using jbSoft.Reusable;
 [HttpUri("/testtemplate")]
 public class TemplateTest : AppTemplateBase
 {
-  public async override Task<bool> Process()
+  public async override Task<int> Process()
   {
     var pv1 = new PlaceholderValues { {"NAME", "Bob"}, {"DATE", "30-Nov-2025"}, {"SIGNATURE", "Staff"} };
     var pv2 = new PlaceholderValues { {"NAME", "Bob"}, {"WHEN", "30-Nov-2025"}, {"SIGNATURE", "Staff"} };

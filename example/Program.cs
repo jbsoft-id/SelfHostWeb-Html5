@@ -21,12 +21,8 @@ public class SimpleWebServer
       cancellationTokenSource.Cancel();
     };
 
-    var server = new HttpServer(7000);
+    var server = new HttpServer(7999);
 
-    Shutdown.AddRestartUrl = true;
-
-    await server.Start(cancellationTokenSource);
-
-    return 0;
+    return await server.Start(cancellationTokenSource);
   }
 }
